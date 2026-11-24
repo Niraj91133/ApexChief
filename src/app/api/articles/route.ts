@@ -3,21 +3,70 @@ import { revalidatePath } from 'next/cache';
 import { getArticles, saveArticles } from '@/data/db';
 import { getCategorySlug } from '@/data/categories';
 import { Article } from '@/types';
+import { uploadImage } from '@/lib/imagekit';
 import {
   getArticlesFromDB,
   getCachedArticleSummaries,
   invalidateArticlesCache,
   primeArticleCache,
-  upsertArticleInDB,
+  saveArticleInDB,
+  sanitizeImageForTransfer,
   deleteArticleRecordsFromDB,
   updateArticleStatusInDB,
 } from '@/lib/supabaseService';
 
 export const dynamic = 'force-dynamic';
 
+const NO_STORE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate',
+};
+
+function normalizeSlugInput(rawSlug: string | undefined, title: string): string {
+  if (!rawSlug || !rawSlug.trim()) {
+    return (
+      title
+        .toLowerCase()
+        .replace(/[^a-z0-9\s-]/g, '')
+        .replace(/\s+/g, '-')
+        .replace(/-+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .trim() || `story-${Date.now()}`
+    );
+  }
+  return rawSlug.trim().replace(/^-+|-+$/g, '') || `story-${Date.now()}`;
+}
+
+function revalidateArticlePaths(items: Array<{ slug?: string; category?: string }>) {
+  try {
+    revalidatePath('/');
+    revalidatePath('/news');
+    revalidatePath('/category');
+    revalidatePath('/admin');
+    revalidatePath('/sitemap.xml');
+    revalidatePath('/[category]/[slug]', 'page');
+    revalidatePath('/category/[slug]', 'page');
+    revalidatePath('/news/[slug]', 'page');
+    revalidatePath('/', 'layout');
+    for (const item of items) {
+      const catSlug = getCategorySlug(item?.category || 'Business');
+      revalidatePath(`/category/${catSlug}`);
+      if (item?.slug) {
+        revalidatePath(`/${catSlug}/${item.slug}`);
+        revalidatePath(`/news/${item.slug}`);
+      }
+    }
+  } catch { }
+}
+
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
-  const mode = searchParams.get('mode') || (searchParams.get('ticker') === '1' ? 'ticker' : searchParams.get('summary') === '1' ? 'summary' : 'full');
+  const mode =
+    searchParams.get('mode') ||
+    (searchParams.get('ticker') === '1'
+      ? 'ticker'
+      : searchParams.get('summary') === '1'
+        ? 'summary'
+        : 'full');
 
   if (mode === 'ticker') {
     const summaries = await getCachedArticleSummaries();
@@ -36,6 +85,7 @@ export async function GET(request: Request) {
         'Cache-Control': 'public, s-maxage=30, stale-while-revalidate=60',
       },
     });
+    return NextResponse.json(minimal, { headers: NO_STORE_HEADERS });
   }
 
   if (mode === 'summary') {
@@ -45,169 +95,153 @@ export async function GET(request: Request) {
         'Cache-Control': 'public, s-maxage=30, stale-while-revalidate=60',
       },
     });
+    return NextResponse.json(summaries, { headers: NO_STORE_HEADERS });
   }
 
   // Full articles payload (used by Admin panel)
   const dbArticles = await getArticlesFromDB();
   if (dbArticles && dbArticles.length > 0) {
     return NextResponse.json(dbArticles);
+    return NextResponse.json(dbArticles, { headers: NO_STORE_HEADERS });
   }
 
   // Fallback to local files
   const articles = getArticles();
   return NextResponse.json(articles);
+  return NextResponse.json(articles, { headers: NO_STORE_HEADERS });
 }
 
-export async function POST(request: Request) {
+async function handleSaveArticleRequest(request: Request, successStatus: number) {
   try {
-    const newArticle: Article = await request.json();
-    if (!newArticle.title) {
-      return NextResponse.json({ error: 'Missing title' }, { status: 400 });
-    }
+    const body = await request.json();
+    const previousSlug = typeof body?.previousSlug === 'string' ? body.previousSlug.trim() : '';
+    const rawArticle: Article = { ...(body || {}) };
+    delete (rawArticle as any).previousSlug;
 
-    if (!newArticle.slug) {
-      newArticle.slug =
-        newArticle.title
-          .toLowerCase()
-          .replace(/[^a-z0-9\s-]/g, '')
-          .replace(/\s+/g, '-')
-          .replace(/-+/g, '-')
-          .replace(/^-+|-+$/g, '')
-          .trim() || `story-${Date.now()}`;
-    } else {
-      newArticle.slug = newArticle.slug.trim().replace(/^-+|-+$/g, '') || `story-${Date.now()}`;
-    }
-
-    if (!newArticle.id) {
-      newArticle.id = newArticle.slug;
-    }
-
-    // 1. Save to Supabase & pre-warm in-memory caches immediately
-    const dbSaved = await upsertArticleInDB(newArticle);
-    primeArticleCache(newArticle);
-
-    // 2. Backup to local JSON (best effort; serverless environments may be read-only)
-    let localSaved = false;
-    try {
-      const articles = getArticles();
-      const existingIndex = articles.findIndex(
-        (art) => (newArticle.id && art.id === newArticle.id) || art.slug === newArticle.slug
-      );
-
-      let updated: Article[];
-      if (existingIndex !== -1) {
-        articles[existingIndex] = { ...articles[existingIndex], ...newArticle };
-        updated = [...articles];
-      } else {
-        updated = [newArticle, ...articles];
-      }
-      localSaved = saveArticles(updated);
-    } catch {}
-
-    if (!dbSaved && !localSaved) {
-      return NextResponse.json({ error: 'Failed to persist story to database' }, { status: 500 });
-    }
-
-    const catSlug = getCategorySlug(newArticle.category || 'Business');
-    try {
-      revalidatePath('/');
-      revalidatePath('/news');
-      revalidatePath('/category');
-      revalidatePath(`/category/${catSlug}`);
-      revalidatePath(`/${catSlug}/${newArticle.slug}`);
-      revalidatePath(`/news/${newArticle.slug}`);
-      revalidatePath('/', 'layout');
-    } catch {}
-
-    return NextResponse.json(newArticle, { status: 201 });
-  } catch (e) {
-    return NextResponse.json({ error: 'Invalid payload' }, { status: 400 });
-  }
-}
-
-export async function PUT(request: Request) {
-  try {
-    const updatedArticle: Article = await request.json();
-    if (!updatedArticle.title) {
+    if (!rawArticle.title || !String(rawArticle.title).trim()) {
       return NextResponse.json({ error: 'Missing article title' }, { status: 400 });
     }
 
-    if (!updatedArticle.slug) {
-      updatedArticle.slug =
-        updatedArticle.title
-          .toLowerCase()
-          .replace(/[^a-z0-9\s-]/g, '')
-          .replace(/\s+/g, '-')
-          .replace(/-+/g, '-')
-          .replace(/^-+|-+$/g, '')
-          .trim() || `story-${Date.now()}`;
-    } else {
-      updatedArticle.slug = updatedArticle.slug.trim().replace(/^-+|-+$/g, '') || `story-${Date.now()}`;
+    rawArticle.title = String(rawArticle.title).trim();
+    rawArticle.slug = normalizeSlugInput(rawArticle.slug, rawArticle.title);
+    if (!rawArticle.id) {
+      rawArticle.id = rawArticle.slug;
     }
 
-    if (!updatedArticle.id) {
-      updatedArticle.id = updatedArticle.slug;
+    // Auto-intercept base64 featured images and upload to ImageKit CDN
+    if (rawArticle.image && typeof rawArticle.image === 'string' && rawArticle.image.startsWith('data:image/')) {
+      try {
+        const ext = rawArticle.image.includes('image/png') ? 'png' : (rawArticle.image.includes('image/webp') ? 'webp' : 'jpg');
+        const uploadResult = await uploadImage(rawArticle.image, `${rawArticle.slug}.${ext}`, '/articles');
+        if (uploadResult.success && uploadResult.url) {
+          rawArticle.image = uploadResult.url;
+        }
+      } catch (imgErr) {
+        console.warn('Auto upload featured image to ImageKit failed:', imgErr);
+      }
     }
 
-    // 1. Save to Supabase & pre-warm in-memory caches immediately
-    const dbSaved = await upsertArticleInDB(updatedArticle);
-    primeArticleCache(updatedArticle);
+    // Auto-intercept base64 inline images inside article content and replace with CDN URLs
+    if (rawArticle.content && typeof rawArticle.content === 'string' && rawArticle.content.includes('data:image/')) {
+      const matches = [...rawArticle.content.matchAll(/data:image\/([a-zA-Z0-9+.-]+);base64,([a-zA-Z0-9+/=]+)/g)];
+      for (let i = 0; i < matches.length; i++) {
+        const fullMatch = matches[i][0];
+        const ext = matches[i][1].includes('png') ? 'png' : (matches[i][1].includes('webp') ? 'webp' : 'jpg');
+        try {
+          const ikRes = await uploadImage(fullMatch, `${rawArticle.slug}-inline-${Date.now()}-${i + 1}.${ext}`, '/articles/inline');
+          if (ikRes.success && ikRes.url) {
+            rawArticle.content = rawArticle.content.replaceAll(fullMatch, ikRes.url);
+          }
+        } catch (e) {
+          console.warn('Auto upload inline content image failed:', e);
+        }
+      }
+    }
 
-    // 2. Backup to local JSON
+    // Sanitize paragraphs array so base64 strings are never duplicated in database
+    if (Array.isArray(rawArticle.paragraphs)) {
+      rawArticle.paragraphs = rawArticle.paragraphs
+        .map((p) => (typeof p === 'string' ? p.replace(/data:image\/[a-zA-Z0-9+.-]+;base64,[a-zA-Z0-9+/=]+/g, '').trim() : p))
+        .filter((p) => typeof p === 'string' && p.length > 0 && p.length < 50000);
+    }
+
+    // 1. Save to Supabase first so DB state is authoritative before cache revalidation
+    const dbResult = await saveArticleInDB(rawArticle, previousSlug || undefined);
+
+    // 2. Backup to local JSON (best effort; serverless environments may be read-only)
     let localSaved = false;
+    let localPrevCategory: string | undefined;
     try {
       const articles = getArticles();
-      const index = articles.findIndex(
-        (art) => (updatedArticle.id && art.id === updatedArticle.id) || art.slug === updatedArticle.slug
+      const existingIndex = articles.findIndex(
+        (art) =>
+          (rawArticle.id && art.id === rawArticle.id) ||
+          (previousSlug && art.slug === previousSlug) ||
+          art.slug === rawArticle.slug
       );
 
       let updatedList: Article[];
-      if (index === -1) {
-        updatedList = [updatedArticle, ...articles];
-      } else {
-        articles[index] = { ...articles[index], ...updatedArticle };
+      if (existingIndex !== -1) {
+        localPrevCategory = articles[existingIndex].category;
+        articles[existingIndex] = { ...articles[existingIndex], ...rawArticle };
         updatedList = [...articles];
+      } else {
+        updatedList = [rawArticle, ...articles];
       }
       localSaved = saveArticles(updatedList);
-    } catch {}
+    } catch { }
 
-    if (!dbSaved && !localSaved) {
-      return NextResponse.json({ error: 'Failed to update story in database' }, { status: 500 });
+    if (!dbResult.saved && !localSaved) {
+      return NextResponse.json(
+        { error: dbResult.error || 'Failed to persist story to database' },
+        { status: 500 }
+      );
     }
 
-    const catSlug = getCategorySlug(updatedArticle.category || 'Business');
-    try {
-      revalidatePath('/');
-      revalidatePath('/news');
-      revalidatePath('/category');
-      revalidatePath(`/category/${catSlug}`);
-      revalidatePath(`/${catSlug}/${updatedArticle.slug}`);
-      revalidatePath(`/news/${updatedArticle.slug}`);
-      revalidatePath('/', 'layout');
-    } catch {}
+    const savedSlug = dbResult.slug || rawArticle.slug;
+    const savedCategory = dbResult.category || rawArticle.category || 'Business';
+    const revalidationTargets: Array<{ slug?: string; category?: string }> = [
+      { slug: savedSlug, category: savedCategory },
+    ];
+    if (dbResult.previousSlug || previousSlug) {
+      revalidationTargets.push({
+        slug: dbResult.previousSlug || previousSlug,
+        category: dbResult.previousCategory || localPrevCategory || savedCategory,
+      });
+    } else if (dbResult.previousCategory || localPrevCategory) {
+      revalidationTargets.push({
+        slug: savedSlug,
+        category: dbResult.previousCategory || localPrevCategory,
+      });
+    }
+    invalidateArticlesCache(savedSlug);
+    revalidateArticlePaths(revalidationTargets);
 
-    return NextResponse.json(updatedArticle);
-  } catch (e) {
-    return NextResponse.json({ error: 'Invalid payload' }, { status: 400 });
+    const responseArticle: Article = {
+      ...rawArticle,
+      id: dbResult.id || rawArticle.id,
+      slug: savedSlug,
+      category: savedCategory,
+      image: sanitizeImageForTransfer(
+        rawArticle.image,
+        savedSlug,
+        dbResult.updatedAt || new Date().toISOString()
+      ),
+    };
+
+    return NextResponse.json(responseArticle, { status: successStatus, headers: NO_STORE_HEADERS });
+  } catch (err: any) {
+    console.error('Save article error:', err);
+    return NextResponse.json({ error: err?.message || 'Invalid payload' }, { status: 400 });
   }
 }
 
-function revalidateArticlePaths(items: Array<{ slug: string; category?: string }>) {
-  try {
-    revalidatePath('/');
-    revalidatePath('/news');
-    revalidatePath('/category');
-    revalidatePath('/admin');
-    revalidatePath('/sitemap.xml');
-    revalidatePath('/', 'layout');
-    for (const item of items) {
-      if (!item?.slug) continue;
-      const catSlug = getCategorySlug(item.category || 'Business');
-      revalidatePath(`/category/${catSlug}`);
-      revalidatePath(`/${catSlug}/${item.slug}`);
-      revalidatePath(`/news/${item.slug}`);
-    }
-  } catch {}
+export async function POST(request: Request) {
+  return handleSaveArticleRequest(request, 201);
+}
+
+export async function PUT(request: Request) {
+  return handleSaveArticleRequest(request, 200);
 }
 
 export async function PATCH(request: Request) {
@@ -236,7 +270,7 @@ export async function PATCH(request: Request) {
         return art;
       });
       if (changed) saveArticles(updated);
-    } catch {}
+    } catch { }
 
     invalidateArticlesCache(slug || id);
     if (!dbRes.updated && affected.length === 0) {
@@ -289,7 +323,7 @@ export async function DELETE(request: Request) {
       if (filtered.length !== articles.length) {
         saveArticles(filtered);
       }
-    } catch {}
+    } catch { }
 
     if (slug) invalidateArticlesCache(slug);
     if (id && id !== slug) invalidateArticlesCache(id);

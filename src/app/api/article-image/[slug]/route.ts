@@ -1,11 +1,15 @@
 import { NextResponse } from 'next/server';
 import { getArticleRawImageFromDB } from '@/lib/supabaseService';
 
+export const dynamic = 'force-dynamic';
+
 export async function GET(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ slug: string }> }
 ) {
   const { slug } = await params;
+  const { searchParams } = new URL(request.url);
+  const hasVersion = Boolean(searchParams.get('v'));
   const raw = await getArticleRawImageFromDB(slug);
 
   if (!raw) {
@@ -23,14 +27,20 @@ export async function GET(
         status: 200,
         headers: {
           'Content-Type': contentType,
-          'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400',
+          'Cache-Control': hasVersion
+            ? 'public, max-age=300, must-revalidate'
+            : 'no-store, no-cache, must-revalidate',
         },
       });
     }
   }
 
   if (raw.startsWith('http://') || raw.startsWith('https://') || raw.startsWith('/')) {
-    return NextResponse.redirect(raw);
+    return NextResponse.redirect(raw, {
+      headers: {
+        'Cache-Control': 'no-store, must-revalidate',
+      },
+    });
   }
 
   return NextResponse.redirect(

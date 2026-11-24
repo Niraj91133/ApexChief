@@ -591,6 +591,7 @@ export default function AdminDashboard() {
 
   // Post Editor State
   const [isEditing, setIsEditing] = useState(false);
+  const [originalSlug, setOriginalSlug] = useState('');
   const [articleWordCount, setArticleWordCount] = useState<number>(0);
   const [storyHistory, setStoryHistory] = useState<StoryVersion[]>([]);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
@@ -949,9 +950,24 @@ export default function AdminDashboard() {
         }
 
         ctx.drawImage(img, sx, sy, sWidth, sHeight, 0, 0, width, height);
-        const mimeType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+        const isPng = file.type === 'image/png';
+        let mimeType = isPng ? 'image/png' : 'image/jpeg';
         const quality = 0.88;
-        const base64 = canvas.toDataURL(mimeType, quality);
+        let base64 = canvas.toDataURL(mimeType, quality);
+        if (isPng && base64.length > 600000) {
+          const webpUrl = canvas.toDataURL('image/webp', 0.86);
+          if (webpUrl && webpUrl.startsWith('data:image/webp') && webpUrl.length < base64.length) {
+            mimeType = 'image/webp';
+            base64 = webpUrl;
+          } else {
+            const jpgUrl = canvas.toDataURL('image/jpeg', 0.88);
+            if (jpgUrl && jpgUrl.length < base64.length) {
+              mimeType = 'image/jpeg';
+              base64 = jpgUrl;
+            }
+          }
+        }
+        const ext = mimeType === 'image/png' ? '.png' : mimeType === 'image/webp' ? '.webp' : '.jpg';
 
         canvas.toBlob(
           (blob) => {
@@ -959,7 +975,7 @@ export default function AdminDashboard() {
               resolve({
                 blob,
                 base64,
-                fileName: cleanName.replace(/\.[^/.]+$/, mimeType === 'image/png' ? '.png' : '.jpg'),
+                fileName: cleanName.replace(/\.[^/.]+$/, ext),
               });
             } else {
               const reader = new FileReader();
@@ -1474,7 +1490,7 @@ export default function AdminDashboard() {
     setIsLoading(true);
     try {
       await Promise.all([
-        fetch('/api/articles')
+        fetch('/api/articles?t=' + Date.now(), { cache: 'no-store' })
           .then((res) => (res.ok ? res.json() : null))
           .then((artData) => {
             if (Array.isArray(artData)) setArticles(artData);
@@ -1551,11 +1567,18 @@ export default function AdminDashboard() {
         if (editorRef.current) {
           if (editingArticle.content) {
             editorRef.current.innerHTML = editingArticle.content;
-          } else if (editingArticle.paragraphs && editingArticle.paragraphs.filter(Boolean).length > 0) {
-            editorRef.current.innerHTML = editingArticle.paragraphs
+          } else if (
+            (editingArticle.paragraphs && editingArticle.paragraphs.filter(Boolean).length > 0) ||
+            (editingArticle.sections && editingArticle.sections.length > 0)
+          ) {
+            const paraHtml = (editingArticle.paragraphs || [])
               .filter(Boolean)
               .map((p) => `<p style="margin-bottom: 1rem;">${p}</p>`)
               .join('');
+            const secHtml = (editingArticle.sections || [])
+              .map((s) => `${s?.heading ? `<h2>${s.heading}</h2>` : ''}${s?.content ? `<p style="margin-bottom: 1rem;">${s.content}</p>` : ''}`)
+              .join('');
+            editorRef.current.innerHTML = paraHtml + secHtml;
           } else {
             editorRef.current.innerHTML = '';
           }
@@ -1981,6 +2004,7 @@ export default function AdminDashboard() {
   // Editor Actions
   const initCreatePost = () => {
     setIsEditing(false);
+    setOriginalSlug('');
     setIsManualSlug(false);
     setIsEditingSlug(false);
     setTempSlugInput('');
@@ -2037,6 +2061,7 @@ export default function AdminDashboard() {
 
   const initEditPost = (art: Article) => {
     setIsEditing(true);
+    setOriginalSlug(art.slug || '');
     setIsManualSlug(true);
     setIsEditingSlug(false);
     setTempSlugInput(art.slug || '');
@@ -2088,12 +2113,29 @@ export default function AdminDashboard() {
     let finalSlug = editingArticle.slug?.trim() || generateSlug(editingArticle.title);
     if (!finalSlug) finalSlug = `story-${Date.now()}`;
 
-    // Clean paragraphs
-    const validParagraphs = (editingArticle.paragraphs || []).filter((p) => p && p.trim().length > 0);
-    const finalParagraphs = validParagraphs.length > 0 ? validParagraphs : [editingArticle.title];
+    const liveContentHtml = editorRef.current?.innerHTML || editingArticle.content || '';
+    const extractedTextBlocks: string[] = [];
+    if (typeof document !== 'undefined' && liveContentHtml) {
+      const tmp = document.createElement('div');
+      tmp.innerHTML = liveContentHtml;
+      const nodes = tmp.querySelectorAll('p, h1, h2, h3, h4, blockquote, li, div');
+      nodes.forEach((n) => {
+        const txt = n.textContent?.trim();
+        if (txt) extractedTextBlocks.push(txt);
+      });
+      if (extractedTextBlocks.length === 0) {
+        const plain = tmp.textContent?.trim();
+        if (plain) extractedTextBlocks.push(plain);
+      }
+    }
+
+    // Clean plain-text paragraphs
+    const validParagraphs = (extractedTextBlocks.length > 0 ? extractedTextBlocks : (editingArticle.paragraphs || []))
+      .filter((p) => p && p.trim().length > 0);
+    const finalParagraphs = validParagraphs.length > 0 ? validParagraphs : [editingArticle.title.trim()];
 
     // Auto-generate excerpt safely without slicing HTML tags mid-attribute
-    const rawContentSource = editorRef.current?.innerHTML || editingArticle.content || finalParagraphs[0] || '';
+    const rawContentSource = liveContentHtml || finalParagraphs[0] || '';
     const finalExcerpt = editingArticle.excerpt?.trim() || buildSafeHtmlExcerpt(rawContentSource, 180) || editingArticle.title;
 
     // Selected image or curated category fallback
@@ -2105,7 +2147,7 @@ export default function AdminDashboard() {
       title: editingArticle.title.trim(),
       slug: finalSlug,
       excerpt: finalExcerpt,
-      content: editorRef.current?.innerHTML || editingArticle.content || '',
+      content: liveContentHtml,
       paragraphs: finalParagraphs,
       category: editingArticle.category || 'Business',
       subcategory: editingArticle.subcategory || '',
@@ -2138,35 +2180,54 @@ export default function AdminDashboard() {
 
     try {
       const method = isEditing ? 'PUT' : 'POST';
+      const requestBody = isEditing && originalSlug
+        ? { ...articlePayload, previousSlug: originalSlug }
+        : articlePayload;
       const res = await fetch('/api/articles', {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(articlePayload),
+        body: JSON.stringify(requestBody),
       });
 
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: any = null;
+      try {
+        data = rawText ? JSON.parse(rawText) : null;
+      } catch {}
+
       if (res.ok) {
+        const savedArticle: Article = data && data.slug ? { ...articlePayload, ...data } : articlePayload;
         showToast(isEditing ? 'Story updated successfully!' : 'Story published successfully!', 'success');
 
-        if (finalImage) {
-          setUploadedMediaHistory((prev) => Array.from(new Set([finalImage, ...prev])));
+        const imgToRemember = savedArticle.image || finalImage;
+        if (imgToRemember) {
+          setUploadedMediaHistory((prev) => Array.from(new Set([imgToRemember, ...prev])));
         }
+        setOriginalSlug(savedArticle.slug);
 
         // Update local articles list immediately
         setArticles((prev) => {
-          const idx = prev.findIndex((a) => a.id === articlePayload.id || a.slug === articlePayload.slug);
+          const idx = prev.findIndex(
+            (a) =>
+              a.id === savedArticle.id ||
+              (originalSlug && a.slug === originalSlug) ||
+              a.slug === savedArticle.slug
+          );
           if (idx !== -1) {
             const copy = [...prev];
-            copy[idx] = articlePayload;
+            copy[idx] = savedArticle;
             return copy;
           }
-          return [articlePayload, ...prev];
+          return [savedArticle, ...prev];
         });
 
-        fetchData();
+        await fetchData();
         setActiveTab('posts');
       } else {
-        showToast(data.error || 'Failed to save story', 'error');
+        const errMsg = res.status === 413
+          ? 'Images/content exceed the 4.5 MB upload limit. Please use smaller images.'
+          : (data?.error || rawText.slice(0, 140) || 'Failed to save story');
+        showToast(errMsg, 'error');
       }
     } catch (e) {
       showToast('Error saving story to database', 'error');

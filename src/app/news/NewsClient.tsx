@@ -130,6 +130,7 @@ export default function NewsClient({
   useEffect(() => {
     if (initialArticles && initialArticles.length > 0) return;
     fetch('/api/articles?summary=1')
+    fetch('/api/articles?summary=1', { cache: 'no-store' })
       .then((res) => {
         if (!res.ok) return null;
         return res.json();

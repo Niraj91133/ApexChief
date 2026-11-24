@@ -303,6 +303,7 @@ export default function Header({ initialConfig }: { initialConfig?: SiteConfig }
   const [liveArticles, setLiveArticles] = useState<Article[]>([]);
   useEffect(() => {
     fetch('/api/articles?ticker=1')
+    fetch('/api/articles?ticker=1', { cache: 'no-store' })
       .then((res) => {
         if (!res.ok) return null;
         return res.json();
