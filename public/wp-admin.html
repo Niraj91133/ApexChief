@@ -12060,7 +12060,11 @@ http://localhost:3007/the-modi-doctrine-redefining-indias-global-economic-power<
         postObj.id = savedId;
         postObj.slug = savedSlug;
         postObj.excerpt = resData?.excerpt || cleanExcerpt;
+        postObj.metaTitle = resData?.metaTitle || resolvedMetaTitle || postObj.metaTitle || '';
         postObj.metaDescription = resData?.metaDescription || cleanExcerpt;
+        postObj.focusKeyword = resData?.focusKeyword || focusKw || postObj.focusKeyword || '';
+        postObj.primaryKeyword = resData?.primaryKeyword || (focusKw ? focusKw.split(',')[0].trim() : '') || postObj.primaryKeyword || '';
+        postObj.keywords = resData?.keywords || focusKw || postObj.keywords || '';
         if (resData?.image) {
           postObj.featuredImage = resData.image;
           currentFeaturedImage = resData.image;

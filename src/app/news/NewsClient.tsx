@@ -1,9 +1,10 @@
 'use client';
 
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useSearchParams, useRouter, usePathname } from 'next/navigation';
 import { ARTICLES } from '@/data/articles';
 import { CATEGORIES } from '@/data/categories';
+import { getCategorySeo } from '@/data/categorySeo';
 import { Article, Category } from '@/types';
 import ArticleCard from '@/components/ArticleCard';
 import {
@@ -63,6 +64,8 @@ export default function NewsClient({
   initialCategories,
 }: NewsClientProps = {}) {
   const searchParams = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
 
   const rawCategoryParam = defaultCategory || searchParams.get('category') || 'all';
   const rawSubParam = searchParams.get('sub') || null;
@@ -116,20 +119,49 @@ export default function NewsClient({
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Update document title smoothly when active category changes
+  // Keep document title & head meta tags strictly synced with canonical SEO data (never overwrite with stale Archive titles)
   useEffect(() => {
-    const catName = categories.find((c) => c.slug === activeCategory)?.name;
-    if (activeCategory && activeCategory !== 'all' && catName) {
-      document.title = `${catName} Archive | ApexChief`;
-    } else {
-      document.title = 'Editorial News Archive | ApexChief';
+    if (typeof document === 'undefined') return;
+
+    const isBareNewsArchive = pathname === '/news' && !defaultCategory && activeCategory === 'all';
+    if (isBareNewsArchive) {
+      document.title = 'News Archive & Editorial Intelligence | ApexChief';
+      return;
     }
-  }, [activeCategory, categories]);
+
+    const seo = getCategorySeo(activeCategory === 'all' ? 'all' : activeCategory);
+    const canonicalPath = activeCategory === 'all' ? '/category' : `/category/${activeCategory}`;
+    const canonicalUrl = `https://www.apexchief.com${canonicalPath}`;
+
+    document.title = seo.metaTitle;
+
+    const setMeta = (selector: string, attr: 'name' | 'property', key: string, value: string) => {
+      let el = document.head.querySelector(selector) as HTMLMetaElement | null;
+      if (!el) {
+        el = document.createElement('meta');
+        el.setAttribute(attr, key);
+        document.head.appendChild(el);
+      }
+      el.setAttribute('content', value);
+    };
+
+    setMeta('meta[name="description"]', 'name', 'description', seo.metaDescription);
+    setMeta('meta[name="keywords"]', 'name', 'keywords', seo.keywords);
+    setMeta('meta[property="og:title"]', 'property', 'og:title', seo.metaTitle);
+    setMeta('meta[property="og:description"]', 'property', 'og:description', seo.metaDescription);
+    setMeta('meta[property="og:url"]', 'property', 'og:url', canonicalUrl);
+    setMeta('meta[name="twitter:title"]', 'name', 'twitter:title', seo.metaTitle);
+    setMeta('meta[name="twitter:description"]', 'name', 'twitter:description', seo.metaDescription);
+
+    const canonEl = document.head.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
+    if (canonEl) {
+      canonEl.setAttribute('href', canonicalUrl);
+    }
+  }, [activeCategory, defaultCategory, pathname]);
 
   // Fetch dynamic articles only if not provided by server
   useEffect(() => {
     if (initialArticles && initialArticles.length > 0) return;
-    fetch('/api/articles?summary=1')
     fetch('/api/articles?summary=1', { cache: 'no-store' })
       .then((res) => {
         if (!res.ok) return null;
@@ -183,20 +215,16 @@ export default function NewsClient({
     setActiveSub(null);
     setActiveRegion(null);
     setDisplayCount(12);
-    if (typeof window !== 'undefined') {
-      const nextUrl = slug === 'all' ? '/category' : `/category/${slug}`;
-      window.history.pushState(null, '', nextUrl);
-    }
+    const nextUrl = slug === 'all' ? '/category' : `/category/${slug}`;
+    router.push(nextUrl);
   };
 
   const handleSubChange = (subSlug: string | null) => {
     setActiveSub(subSlug);
     setDisplayCount(12);
-    if (typeof window !== 'undefined') {
-      const basePath = activeCategory === 'all' ? '/category' : `/category/${activeCategory}`;
-      const nextUrl = subSlug ? `${basePath}?sub=${subSlug}` : basePath;
-      window.history.pushState(null, '', nextUrl);
-    }
+    const basePath = activeCategory === 'all' ? '/category' : `/category/${activeCategory}`;
+    const nextUrl = subSlug ? `${basePath}?sub=${subSlug}` : basePath;
+    router.push(nextUrl);
   };
 
   const handleResetFilters = () => {
@@ -206,9 +234,7 @@ export default function NewsClient({
     setActiveSub(null);
     setActiveRegion(null);
     setDisplayCount(12);
-    if (typeof window !== 'undefined') {
-      window.history.pushState(null, '', '/category');
-    }
+    router.push('/category');
   };
 
   // Find active category definition object
