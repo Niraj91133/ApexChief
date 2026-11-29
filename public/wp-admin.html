@@ -11633,10 +11633,10 @@ http://localhost:3007/the-modi-doctrine-redefining-indias-global-economic-power<
       if (rawCode) rawCode.value = p.content || '';
       document.getElementById('editor-content').innerHTML = p.content || '';
       setEditorMode('visual');
-      document.getElementById('focus-keyword').value = p.focusKeyword || '';
+      document.getElementById('focus-keyword').value = p.focusKeyword || p.primaryKeyword || p.keywords || '';
       const kwInput = document.getElementById('focus-keyword-input');
       if (kwInput) kwInput.value = '';
-      document.getElementById('snippet-title').value = p.title;
+      document.getElementById('snippet-title').value = p.metaTitle || p.title;
       const snippetDesc = document.getElementById('snippet-description');
       if (snippetDesc) snippetDesc.value = p.metaDescription || p.excerpt || '';
       const pubDateLbl = document.getElementById('post-publish-date-label');
@@ -11987,6 +11987,8 @@ http://localhost:3007/the-modi-doctrine-redefining-indias-global-economic-power<
           extractedParagraphs = [plainTxt || rawTitle || 'Editorial coverage from ApexChief newsroom.'];
         }
 
+        const snippetTitleRaw = (document.getElementById('snippet-title')?.value || '').replace(/%title%|%sep%|%sitename%/gi, '').trim();
+        const resolvedMetaTitle = snippetTitleRaw && snippetTitleRaw !== title ? snippetTitleRaw : (existingPost?.metaTitle || '');
         const snippetDesc = document.getElementById('snippet-description')?.value || '';
         const cleanExcerpt = snippetDesc.replace('%excerpt%', '').trim() || buildSafeExcerptHtml(content, 180) || 'Latest analytical coverage from ApexChief editorial desk.';
 
@@ -12012,7 +12014,11 @@ http://localhost:3007/the-modi-doctrine-redefining-indias-global-economic-power<
           image: postObj.featuredImage,
           readTime: `${Math.max(2, Math.ceil((tempDiv.innerText || '').trim().split(/\s+/).filter(Boolean).length / 150))} min read`,
           excerpt: cleanExcerpt,
+          metaTitle: resolvedMetaTitle || undefined,
           metaDescription: cleanExcerpt,
+          focusKeyword: focusKw || undefined,
+          primaryKeyword: focusKw ? focusKw.split(',')[0].trim() : undefined,
+          keywords: focusKw || undefined,
           content: content,
           placement: placementVal,
           isBreaking: breakingTicker,
@@ -14323,8 +14329,12 @@ http://localhost:3007/the-modi-doctrine-redefining-indias-global-economic-power<
                 slug: art.slug,
                 content: resolvedContent,
                 excerpt: art.excerpt || (existing && existing.excerpt) || '',
+                metaTitle: art.metaTitle || (existing && existing.metaTitle) || '',
                 metaDescription: art.metaDescription || art.excerpt || (existing && existing.metaDescription) || '',
-                focusKeyword: art.focusKeyword || (existing && existing.focusKeyword) || '',
+                focusKeyword: art.focusKeyword || art.primaryKeyword || art.keywords || (existing && existing.focusKeyword) || '',
+                primaryKeyword: art.primaryKeyword || (existing && existing.primaryKeyword) || '',
+                keywords: art.keywords || (existing && existing.keywords) || '',
+                imageAlt: art.imageAlt || (existing && existing.imageAlt) || '',
                 seoScore: art.seoScore || (existing && existing.seoScore) || 85,
                 status: normalizedStatus,
                 visibility: (existing && existing.visibility) || 'Public',

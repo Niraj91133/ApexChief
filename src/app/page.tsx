@@ -17,9 +17,12 @@ export default async function HomePage() {
     dbCategories && dbCategories.length > 0 ? dbCategories : getCategories();
 
   return (
-    <HomeClient
-      initialArticles={initialArticles}
-      initialCategories={initialCategories}
-    />
+    <>
+      <h1 className="sr-only">ApexChief — Business, Technology, Leadership &amp; UAE News</h1>
+      <HomeClient
+        initialArticles={initialArticles}
+        initialCategories={initialCategories}
+      />
+    </>
   );
 }

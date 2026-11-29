@@ -60,6 +60,14 @@ export async function generateMetadata({ searchParams }: NewsPageProps): Promise
   return {
     title: defaultTitle,
     description: defaultDescription,
+    keywords: [
+      'ApexChief news archive',
+      'UAE business news',
+      'global technology news',
+      'executive interviews',
+      'editorial intelligence',
+      'market analysis UAE',
+    ],
     alternates: {
       canonical: archiveUrl,
     },
@@ -159,6 +167,7 @@ export default async function NewsPage({ searchParams }: NewsPageProps) {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
+      <h1 className="sr-only">ApexChief News Archive &amp; Editorial Intelligence</h1>
       <Suspense
         fallback={
           <div className="py-16 text-center">

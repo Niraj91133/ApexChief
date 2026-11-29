@@ -10,6 +10,7 @@ import {
   invalidateArticlesCache,
   primeArticleCache,
   saveArticleInDB,
+  saveArticleSeoOverrideInDB,
   sanitizeImageForTransfer,
   deleteArticleRecordsFromDB,
   updateArticleStatusInDB,
@@ -200,6 +201,37 @@ async function handleSaveArticleRequest(request: Request, successStatus: number)
 
     const savedSlug = dbResult.slug || rawArticle.slug;
     const savedCategory = dbResult.category || rawArticle.category || 'Business';
+
+    // Persist per-article SEO metadata overrides into site_settings registry (zero schema migration needed)
+    const seoMetaTitle = typeof rawArticle.metaTitle === 'string' ? rawArticle.metaTitle.trim() : '';
+    const seoMetaDesc = typeof rawArticle.metaDescription === 'string' ? rawArticle.metaDescription.trim() : '';
+    const seoPrimaryKw =
+      (typeof rawArticle.primaryKeyword === 'string' && rawArticle.primaryKeyword.trim()) ||
+      (typeof rawArticle.focusKeyword === 'string' && rawArticle.focusKeyword.trim()) ||
+      '';
+    const seoSecondaryKw = typeof rawArticle.secondaryKeywords === 'string' ? rawArticle.secondaryKeywords.trim() : '';
+    const seoKeywords =
+      typeof rawArticle.keywords === 'string'
+        ? rawArticle.keywords.trim()
+        : Array.isArray(rawArticle.keywords)
+        ? (rawArticle.keywords as unknown as string[]).map((k) => String(k).trim()).filter(Boolean).join(', ')
+        : '';
+    const seoImageAlt = typeof rawArticle.imageAlt === 'string' ? rawArticle.imageAlt.trim() : '';
+    if (seoMetaTitle || seoMetaDesc || seoPrimaryKw || seoSecondaryKw || seoKeywords || seoImageAlt) {
+      await saveArticleSeoOverrideInDB(
+        savedSlug,
+        {
+          metaTitle: seoMetaTitle || undefined,
+          metaDescription: seoMetaDesc || undefined,
+          primaryKeyword: seoPrimaryKw || undefined,
+          secondaryKeywords: seoSecondaryKw || undefined,
+          keywords: seoKeywords || (seoPrimaryKw && seoSecondaryKw ? `${seoPrimaryKw}, ${seoSecondaryKw}` : seoPrimaryKw || undefined),
+          imageAlt: seoImageAlt || undefined,
+        },
+        dbResult.previousSlug || previousSlug || undefined
+      ).catch(() => false);
+    }
+
     const revalidationTargets: Array<{ slug?: string; category?: string }> = [
       { slug: savedSlug, category: savedCategory },
     ];

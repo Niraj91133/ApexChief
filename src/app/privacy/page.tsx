@@ -6,6 +6,12 @@ import Breadcrumbs from '@/components/Breadcrumbs';
 export const metadata: Metadata = {
   title: 'Privacy Policy',
   description: 'Learn how ApexChief collects, protects, and handles your personal information with uncompromising journalistic standards and privacy security.',
+  keywords: [
+    'ApexChief privacy policy',
+    'reader data protection',
+    'GDPR compliance media',
+    'editorial privacy standards',
+  ],
   alternates: {
     canonical: 'https://www.apexchief.com/privacy',
   },

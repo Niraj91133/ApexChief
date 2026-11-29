@@ -35,6 +35,7 @@ export interface Article {
   targetedKeywords?: string;
   primaryKeyword?: string;
   secondaryKeywords?: string;
+  imageAlt?: string;
   status?: string;
   articleType?: string;
   publishDate?: string;

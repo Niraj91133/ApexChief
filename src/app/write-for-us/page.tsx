@@ -17,6 +17,13 @@ export const metadata: Metadata = {
   title: 'Write For Us | Editorial Submission Guidelines',
   description:
     'Contribute thought leadership, executive perspectives, founder retrospectives, and industry analyses to ApexChief. Review our contributor guidelines and submit your editorial pitch.',
+  keywords: [
+    'write for us UAE business',
+    'guest post technology business',
+    'ApexChief contributor guidelines',
+    'submit editorial pitch',
+    'executive thought leadership',
+  ],
   alternates: {
     canonical: 'https://www.apexchief.com/write-for-us',
   },

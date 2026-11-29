@@ -6,6 +6,12 @@ import Breadcrumbs from '@/components/Breadcrumbs';
 export const metadata: Metadata = {
   title: 'Terms of Service',
   description: 'Read the official Terms of Service governing access, editorial syndication, copyright, and usage across ApexChief media properties.',
+  keywords: [
+    'ApexChief terms of service',
+    'editorial syndication policy',
+    'media copyright terms',
+    'ApexChief legal agreement',
+  ],
   alternates: {
     canonical: 'https://www.apexchief.com/terms',
   },

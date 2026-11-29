@@ -6,6 +6,7 @@ import { Metadata } from 'next';
 import { getArticles, getArticleBySlug, getSiteConfig } from '@/data/db';
 import { getCachedArticleBySlug, getCachedArticleSummaries } from '@/lib/supabaseService';
 import { getCategorySlug } from '@/data/categories';
+import { getArticleSeoOverride } from '@/data/articleSeo';
 import ArticleHeroImage from '@/components/ArticleHeroImage';
 import BlogSplitSidebar from '@/components/BlogSplitSidebar';
 import ArticleCard from '@/components/ArticleCard';
@@ -44,15 +45,26 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const { slug } = await params;
   const localArticle = getArticleBySlug(slug);
   const dbArticle = await getCachedArticleBySlug(slug).catch(() => null);
+  const staticSeo = getArticleSeoOverride(dbArticle?.slug || localArticle?.slug || slug);
   const article = dbArticle
     ? {
         ...dbArticle,
-        metaTitle: localArticle?.metaTitle || dbArticle.metaTitle,
-        metaDescription: localArticle?.metaDescription || dbArticle.metaDescription,
-        keywords: localArticle?.keywords || dbArticle.keywords,
-        primaryKeyword: localArticle?.primaryKeyword || dbArticle.primaryKeyword,
+        metaTitle: dbArticle.metaTitle || staticSeo?.metaTitle || localArticle?.metaTitle,
+        metaDescription: dbArticle.metaDescription || staticSeo?.metaDescription || localArticle?.metaDescription,
+        keywords: dbArticle.keywords || staticSeo?.keywords || localArticle?.keywords,
+        primaryKeyword: dbArticle.primaryKeyword || staticSeo?.primaryKeyword || localArticle?.primaryKeyword,
+        imageAlt: dbArticle.imageAlt || staticSeo?.imageAlt || localArticle?.imageAlt,
       }
-    : localArticle;
+    : localArticle
+    ? {
+        ...localArticle,
+        metaTitle: staticSeo?.metaTitle || localArticle.metaTitle,
+        metaDescription: staticSeo?.metaDescription || localArticle.metaDescription,
+        keywords: staticSeo?.keywords || localArticle.keywords,
+        primaryKeyword: staticSeo?.primaryKeyword || localArticle.primaryKeyword,
+        imageAlt: staticSeo?.imageAlt || localArticle.imageAlt,
+      }
+    : null;
   const siteConfig = getSiteConfig();
   const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.apexchief.com';
 
@@ -132,7 +144,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
           url: article.image,
           width: 1200,
           height: 630,
-          alt: article.title,
+          alt: article.imageAlt || article.title,
         },
       ],
     },
@@ -382,7 +394,7 @@ export default async function CategoryArticleDetailPage({ params }: PageProps) {
             {shouldShowFeaturedImage && (
               <ArticleHeroImage
                 src={article.image}
-                alt={article.title}
+                alt={article.imageAlt || getArticleSeoOverride(article.slug)?.imageAlt || article.title}
                 caption={`Photography & Editorial Archive — ${siteConfig.name} Special Report`}
               />
             )}
