@@ -1,6 +1,7 @@
 import React, { Suspense } from 'react';
 import { Metadata } from 'next';
 import { CATEGORIES, getCategorySlug } from '@/data/categories';
+import { getCategorySeo } from '@/data/categorySeo';
 import { getArticles, getCategories } from '@/data/db';
 import { getCachedArticleSummaries, getCachedCategories } from '@/lib/supabaseService';
 import NewsClient from './NewsClient';
@@ -21,34 +22,29 @@ export async function generateMetadata({ searchParams }: NewsPageProps): Promise
 
   if (rawCat && rawCat.toLowerCase() !== 'all') {
     const slug = getCategorySlug(rawCat);
-    const catObj = CATEGORIES.find(
-      (c) => c.slug.toLowerCase() === slug.toLowerCase() || c.name.toLowerCase() === rawCat.toLowerCase()
-    );
-    const catName = catObj?.name || rawCat.charAt(0).toUpperCase() + rawCat.slice(1);
-    const canonicalUrl = sub
-      ? `${baseUrl}/news?category=${slug}&sub=${encodeURIComponent(sub)}`
-      : `${baseUrl}/news?category=${slug}`;
-
-    const title = `${catName} Archive & Executive Stories`;
-    const description = catObj?.description || `Explore latest ${catName} reporting, industry investigations, CEO perspectives, and executive intelligence on ApexChief.`;
+    const seo = getCategorySeo(slug);
+    const canonicalUrl = `${baseUrl}/category/${slug}`;
 
     return {
-      title,
-      description,
+      title: {
+        absolute: seo.metaTitle,
+      },
+      description: seo.metaDescription,
+      keywords: seo.keywords,
       alternates: {
         canonical: canonicalUrl,
       },
       openGraph: {
-        title,
-        description,
+        title: seo.metaTitle,
+        description: seo.metaDescription,
         url: canonicalUrl,
         siteName: 'ApexChief',
         type: 'website',
       },
       twitter: {
-        card: 'summary',
-        title,
-        description,
+        card: 'summary_large_image',
+        title: seo.metaTitle,
+        description: seo.metaDescription,
       },
     };
   }

@@ -44,11 +44,7 @@ export function buildVersionToken(updatedAt?: string | null): string {
   return !Number.isNaN(ts) && ts > 0 ? String(ts) : '';
 }
 
-export async function getArticleSeoRegistryFromDB(): Promise<Record<string, ArticleSeoOverride>> {
-  const now = Date.now();
-  if (_seoRegistryCache && now - _seoRegistryCache.timestamp < SEO_CACHE_TTL_MS) {
-    return _seoRegistryCache.data;
-  }
+const fetchSeoRegistryPerRequest = cache(async (): Promise<Record<string, ArticleSeoOverride>> => {
   try {
     const { data, error } = await supabaseAdmin
       .from('site_settings')
@@ -65,6 +61,10 @@ export async function getArticleSeoRegistryFromDB(): Promise<Record<string, Arti
     console.error('Supabase getArticleSeoRegistry error:', err);
   }
   return _seoRegistryCache?.data || {};
+});
+
+export async function getArticleSeoRegistryFromDB(): Promise<Record<string, ArticleSeoOverride>> {
+  return fetchSeoRegistryPerRequest();
 }
 
 export async function getResolvedArticleSeo(slug: string): Promise<ArticleSeoOverride | null> {
@@ -438,24 +438,6 @@ async function fetchArticleSummariesFresh(): Promise<Article[]> {
 }
 
 export const getCachedArticleSummaries = cache(async (): Promise<Article[]> => {
-  const now = Date.now();
-  if (_summariesCache) {
-    if (now - _summariesCache.timestamp < CACHE_TTL_MS) {
-      return _summariesCache.data;
-    }
-    if (!_summariesCache.refreshing) {
-      _summariesCache.refreshing = fetchArticleSummariesFresh()
-        .then((fresh) => {
-          _summariesCache = { data: fresh, timestamp: Date.now(), refreshing: null };
-          return fresh;
-        })
-        .catch(() => {
-          if (_summariesCache) _summariesCache.refreshing = null;
-          return _summariesCache?.data || [];
-        });
-    }
-    return _summariesCache.data;
-  }
   const fresh = await fetchArticleSummariesFresh();
   _summariesCache = { data: fresh, timestamp: Date.now(), refreshing: null };
   return fresh;
@@ -568,31 +550,6 @@ async function fetchSingleArticleFresh(slug: string): Promise<Article | null> {
 export const getCachedArticleBySlug = cache(async (slug: string): Promise<Article | null> => {
   const key = normalizeSlugKey(slug);
   if (!key) return null;
-  const now = Date.now();
-  const existing = _slugArticleCache.get(key);
-  if (existing) {
-    if (now - existing.timestamp < CACHE_TTL_MS) {
-      return existing.data;
-    }
-    if (!existing.refreshing) {
-      existing.refreshing = fetchSingleArticleFresh(key)
-        .then((fresh) => {
-          if (fresh) {
-            _slugArticleCache.set(key, { data: fresh, timestamp: Date.now(), refreshing: null });
-          } else {
-            const cur = _slugArticleCache.get(key);
-            if (cur) cur.refreshing = null;
-          }
-          return fresh || _slugArticleCache.get(key)?.data || existing.data;
-        })
-        .catch(() => {
-          const cur = _slugArticleCache.get(key);
-          if (cur) cur.refreshing = null;
-          return cur?.data ?? existing.data;
-        });
-    }
-    return existing.data;
-  }
   const fresh = await fetchSingleArticleFresh(key);
   if (fresh) {
     _slugArticleCache.set(key, { data: fresh, timestamp: Date.now(), refreshing: null });
